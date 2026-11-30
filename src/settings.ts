@@ -1,4 +1,5 @@
-import { App, PluginSettingTab, Setting } from "obsidian";
+import { App, FuzzySuggestModal, PluginSettingTab, Setting, normalizePath } from "obsidian";
+import { folderPaths } from "./vaultScope";
 import type { SettingDefinitionItem } from "obsidian";
 import type BookShelfPlugin from "./main";
 import { ActivityStore } from "./activity";
@@ -34,6 +35,8 @@ export function normalizeReadingSources(raw: unknown): string[] {
 
 export interface BookShelfSettings {
   folder: string;
+  /** 这些目录及其子目录不按父目录合并，库内路径每行一个 */
+  standaloneFolders: string;
   typeField: string;
   typeValue: string;
   statusField: string;
@@ -72,6 +75,7 @@ export interface BookShelfSettings {
 
 export const DEFAULT_SETTINGS: BookShelfSettings = {
   folder: "Books",
+  standaloneFolders: "",
   typeField: "type",
   typeValue: "",
   statusField: "readingStatus",
@@ -103,6 +107,17 @@ const PLACEHOLDER_TYPE_FIELD = "type";
 const PLACEHOLDER_DEFAULT_FM = "type: book";
 const PLACEHOLDER_NEW_TYPE = "book";
 
+class StandaloneFolderPicker extends FuzzySuggestModal<string> {
+  constructor(app: App, private readonly folders: string[], private readonly onPick: (value: string) => void) {
+    super(app);
+    this.setPlaceholder(t("搜索库内文件夹…"));
+  }
+
+  getItems(): string[] { return this.folders; }
+  getItemText(path: string): string { return path; }
+  onChooseItem(path: string): void { this.onPick(path); }
+}
+
 export class BookShelfSettingTab extends PluginSettingTab {
   plugin: BookShelfPlugin;
 
@@ -123,9 +138,11 @@ export class BookShelfSettingTab extends PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
 
+    new Setting(containerEl).setName(t("书架收录")).setHeading();
+
     new Setting(containerEl)
       .setName(t("书籍目录"))
-      .setDesc(t("只扫描这个目录下的笔记（库内相对路径）"))
+      .setDesc(t("书架只从这里及其子目录收录笔记。留空则扫描整个库。"))
       .addText((tc) => {
         tc.setPlaceholder("Books")
           .setValue(this.plugin.settings.folder)
@@ -139,10 +156,39 @@ export class BookShelfSettingTab extends PluginSettingTab {
         });
       });
 
+    const standalone = new Setting(containerEl).setName(t("逐篇展示的目录"));
+    const updateStandaloneDescription = () => standalone.setDesc(
+      this.plugin.settings.standaloneFolders.trim()
+        ? t("每行一个目录，含下级目录。同一分类下的书会分别收录，类型筛选仍生效。")
+        : t("尚未配置：子目录默认只显示一本。微信读书按分类同步时，请添加同步总目录，无需逐个添加分类。")
+    );
+    updateStandaloneDescription();
+    standalone.addTextArea((tc) => {
+      const save = async (value: string) => {
+        this.plugin.settings.standaloneFolders = value;
+        updateStandaloneDescription();
+        await this.plugin.saveSettings();
+      };
+      tc.setPlaceholder(t("每行一个目录；留空不启用"))
+        .setValue(this.plugin.settings.standaloneFolders)
+        .onChange(save);
+      standalone.addButton((button) => button.setButtonText(t("添加目录…")).onClick(() => {
+        const root = normalizePath(this.plugin.settings.folder || "/").replace(/\/$/, "");
+        const dirs = folderPaths(this.app).filter((p) => !root || p === root || p.startsWith(`${root}/`));
+        new StandaloneFolderPicker(this.app, dirs, (path) => {
+          const current = tc.getValue().trim();
+          if (current.split(/\r?\n/).some((line) => normalizePath(line.trim()) === path)) return;
+          const next = current ? `${current}\n${path}` : path;
+          tc.setValue(next);
+          void save(next);
+        }).open();
+      }));
+    });
+
     new Setting(containerEl)
       .setName(t("类型字段 / 值"))
       .setDesc(
-        t("frontmatter 里该字段等于任一值的笔记才算一本书。多个值用逗号分隔（如 books-summary, book）；留空则目录下所有笔记都算")
+        t("左边填笔记属性名，右边填允许的值（多个用逗号分隔）。右边留空就不按类型筛选。")
       )
       .addText((tc) =>
         tc
@@ -164,18 +210,13 @@ export class BookShelfSettingTab extends PluginSettingTab {
           })
       );
 
+    new Setting(containerEl).setName(t("书架显示与编辑")).setHeading();
+
     new Setting(containerEl)
-      .setName(t("阅读状态字段"))
-      .setDesc(
-        t("书架的状态标签、筛选，以及统计里的「读完 / 在读」都按这个字段判断。识别 想读 / 在读 / 读完 / 弃读（也认 读过、已读、阅读中等别名）。新建书籍默认写「想读」")
-      )
-      .addText((tc) =>
-        tc
-          .setValue(this.plugin.settings.statusField)
-          .onChange(async (v) => {
-            this.plugin.settings.statusField = v.trim() || "readingStatus";
-            await this.plugin.saveSettings();
-          })
+      .setName(t("列表显示的列"))
+      .setDesc(t("调整列表的列名、顺序和显示项，也可以添加笔记属性。"))
+      .addButton((bc) =>
+        bc.setButtonText(t("配置列…")).onClick(() => new ColumnModal(this.app, this.plugin).open())
       );
 
     new Setting(containerEl)
@@ -190,7 +231,24 @@ export class BookShelfSettingTab extends PluginSettingTab {
         tc.inputEl.rows = 6;
       });
 
-    new Setting(containerEl)
+    const mappings = containerEl.createEl("details", { cls: "bs-settings-mappings" });
+    mappings.createEl("summary", { text: t("笔记属性映射（高级）") });
+
+    new Setting(mappings)
+      .setName(t("阅读状态字段"))
+      .setDesc(
+        t("书架的状态标签、筛选，以及统计里的「读完 / 在读」都按这个字段判断。识别 想读 / 在读 / 读完 / 弃读（也认 读过、已读、阅读中等别名）。新建书籍默认写「想读」")
+      )
+      .addText((tc) =>
+        tc
+          .setValue(this.plugin.settings.statusField)
+          .onChange(async (v) => {
+            this.plugin.settings.statusField = v.trim() || "readingStatus";
+            await this.plugin.saveSettings();
+          })
+      );
+
+    new Setting(mappings)
       .setName(t("封面字段"))
       .setDesc(t("默认 cover，值可以是远程 URL 或库内路径"))
       .addText((tc) =>
@@ -202,7 +260,7 @@ export class BookShelfSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
+    new Setting(mappings)
       .setName(t("作者字段"))
       .setDesc(t("默认 author"))
       .addText((tc) =>
@@ -214,7 +272,7 @@ export class BookShelfSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
+    new Setting(mappings)
       .setName(t("译者字段"))
       .setDesc(t("默认 translator，存成数组；没译者时不写这个键"))
       .addText((tc) =>
@@ -225,6 +283,8 @@ export class BookShelfSettingTab extends PluginSettingTab {
             await this.plugin.saveSettings();
           })
       );
+
+    new Setting(containerEl).setName(t("封面与资料补全")).setHeading();
 
     new Setting(containerEl)
       .setName(t("封面文件名"))
@@ -266,6 +326,8 @@ export class BookShelfSettingTab extends PluginSettingTab {
         })
       );
 
+    new Setting(containerEl).setName(t("新建书籍")).setHeading();
+
     new Setting(containerEl)
       .setName(t("新建书籍的默认属性"))
       .setDesc(
@@ -298,22 +360,11 @@ export class BookShelfSettingTab extends PluginSettingTab {
           })
       );
 
-    new Setting(containerEl)
-      .setName(t("列表显示的列"))
-      .setDesc(
-        t(
-          "默认显示封面、书名、作者等内置列，外加读完日期和阅读途径。点按钮可以改别名、拖拽排序、增删属性列"
-        )
-      )
-      .addButton((bc) =>
-        bc
-          .setButtonText(t("配置列…"))
-          .onClick(() => new ColumnModal(this.app, this.plugin).open())
-      );
+    new Setting(containerEl).setName(t("在线搜书来源")).setHeading();
 
     new Setting(containerEl)
       .setName(t("搜书用微信读书"))
-      .setDesc(t("中文书的封面、简介、评分比较全。关掉后只用其它源"))
+      .setDesc(t("用于在线搜索书籍资料，不影响已同步到库里的微信读书笔记。"))
       .addToggle((tc) =>
         tc.setValue(this.plugin.settings.enableWeread).onChange(async (v) => {
           this.plugin.settings.enableWeread = v;

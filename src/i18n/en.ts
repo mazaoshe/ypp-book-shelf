@@ -120,6 +120,23 @@ export const EN: Record<string, string> = {
   "书籍目录": "Book folder",
   "只扫描这个目录下的笔记（库内相对路径）":
     "Only notes inside this folder are scanned (vault-relative path)",
+  "逐篇展示的目录": "Folders to show every note in",
+  "尚未配置：子目录默认只显示一本。微信读书按分类同步时，请添加同步总目录，无需逐个添加分类。":
+    "Not configured: each subfolder shows one book by default. For WeRead category sync, add the main sync folder, not each category.",
+  "每行一个目录，含下级目录。同一分类下的书会分别收录，类型筛选仍生效。":
+    "One folder per line, including its subfolders. Books in the same category are listed separately. Type filters still apply.",
+  "每行一个目录；留空不启用": "One folder per line; leave blank to disable",
+  "添加目录…": "Add folder…",
+  "搜索库内文件夹…": "Search vault folders…",
+  "书架收录": "Bookshelf scanning",
+  "书架只从这里及其子目录收录笔记。留空则扫描整个库。": "Scan this folder and its subfolders. Leave blank to scan the entire vault.",
+  "左边填笔记属性名，右边填允许的值（多个用逗号分隔）。右边留空就不按类型筛选。": "Enter the note property on the left and the allowed values on the right, separated by commas. Leave the right side blank to disable type filtering.",
+  "书架显示与编辑": "Bookshelf display and editing",
+  "调整列表的列名、顺序和显示项，也可以添加笔记属性。": "Rename, reorder, or show and hide columns. You can also add note properties.",
+  "笔记属性映射（高级）": "Note property mappings (advanced)",
+  "封面与资料补全": "Covers and metadata completion",
+  "在线搜书来源": "Online book search sources",
+  "用于在线搜索书籍资料，不影响已同步到库里的微信读书笔记。": "Searches for book metadata online. This does not affect WeRead notes already synced to your vault.",
   "类型字段 / 值": "Type field / values",
   "frontmatter 里该字段等于任一值的笔记才算一本书。多个值用逗号分隔（如 books-summary, book）；留空则目录下所有笔记都算":
     "Only notes whose field equals one of the values count as a book. Separate multiple values with commas (e.g. books-summary, book). Leave empty to use every note in the folder.",

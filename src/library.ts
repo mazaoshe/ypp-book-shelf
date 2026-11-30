@@ -146,12 +146,18 @@ export function countWords(text: string): number {
   return cjk + words;
 }
 
-function dedupe(items: BookItem[], root: string): BookItem[] {
+function dedupe(items: BookItem[], root: string, standaloneFolders: string): BookItem[] {
+  const folders = standaloneFolders.split(/\r?\n/)
+    .map((path) => path.trim())
+    .filter(Boolean)
+    .map((path) => normalizePath(path).replace(/\/$/, ""))
+    .filter(Boolean);
   const groups = new Map<string, BookItem[]>();
   const out: BookItem[] = [];
   for (const it of items) {
     const parent = it.file.parent?.path ?? "";
-    if (parent === root || parent === "/") {
+    if (parent === root || parent === "/" ||
+        folders.some((folder) => parent === folder || parent.startsWith(`${folder}/`))) {
       out.push(it);
       continue;
     }
@@ -253,6 +259,6 @@ export function collectBooks(app: App, s: BookShelfSettings) {
       missing,
     });
   }
-  return dedupe(items, (s.folder || "").replace(/\/$/, ""));
+  return dedupe(items, (s.folder || "").replace(/\/$/, ""), s.standaloneFolders ?? "");
 }
 
